@@ -115,8 +115,8 @@ static void build_world(const be_game_t *g, bev_view_t *v)
         v->info_color[0] = BEV_C_N0;
         char goal[40];
         int pct;
-        be_goal(g, goal, sizeof(goal), &pct);
-        snprintf(v->info[1], 48, "%.32s %d%%", goal, pct);
+        if (be_goal(g, goal, sizeof(goal), &pct) >= 5) snprintf(v->info[1], 48, "%.40s", goal);   // won: no percentage
+        else snprintf(v->info[1], 48, "%.32s %d%%", goal, pct);
         v->info_color[1] = BEV_C_ACCENT;
         int32_t sv[3];
         art_stat_values(g, 0, sv);
