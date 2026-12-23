@@ -1,279 +1,356 @@
-// main/main.c —— FoloToy AI Passport BSP 驱动参考示例:初始化 + 菜单 + 按键分发。
-//
-// 按键语义(全局统一):
-//   上/下 短按   菜单中=移动选中项;演示页中=该页自定义
-//   确定  短按   菜单中=进入选中项;演示页中=该页自定义
-//   确定  长按   演示页中=返回菜单(由本文件统一拦截)
-#include "bsp_i2c.h"
-#include "bsp_display.h"
-#include "bsp_button.h"
+// Beyond Earth - firmware entry for the FoloToy AI Passport (ESP32-C3, 240x320, 3 buttons).
+// Original code, MIT licence.
+#include "be_sim.h"
+#include "be_ui.h"
+#include "be_view.h"
+
 #include "bsp_audio.h"
-#include "bsp_battery.h"
-#include "bsp_pins.h"      // 错误日志里要打印 BSP_LCD_* 引脚号
-#include "demo.h"
-#include "demo_navigation.h"
-#include "key_guard.h"
-#include "ui_pixel.h"
-#include "lvgl.h"
+#include "bsp_button.h"
+#include "bsp_display.h"
+
+#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_sleep.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-static const char *TAG = "main";
+static const char *TAG = "beyond";
 
-static const demo_entry_t DEMOS[] = {
-    { .name = "Display", .enter = demo_display_enter, .exit = demo_display_exit,
-      .key = demo_display_key },
-    { .name = "Button", .enter = demo_button_enter, .exit = demo_button_exit,
-      .key = demo_button_key },
-    { .name = "Audio", .enter = demo_audio_enter, .exit = demo_audio_exit,
-      .key = demo_audio_key, .start = demo_audio_start, .stop = demo_audio_stop },
-    { .name = "Battery", .enter = demo_battery_enter, .exit = demo_battery_exit,
-      .key = demo_battery_key },
-    { .name = "Wi-Fi", .enter = demo_wifi_enter, .exit = demo_wifi_exit,
-      .key = demo_wifi_key, .start = demo_wifi_start, .stop = demo_wifi_stop },
-    { .name = "BLE", .enter = demo_ble_enter, .exit = demo_ble_exit,
-      .key = demo_ble_key, .start = demo_ble_start, .stop = demo_ble_stop },
-    { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
-      .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop },
-};
-#define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
-#define INPUT_QUEUE_DEPTH 8
+static be_game_t s_game;
+static bev_nav_t s_nav;
+static bev_view_t s_view;
 
-typedef struct {
-    bsp_btn_t btn;
-    bsp_btn_ev_t event;
-} input_event_t;
+/* ---------------- storage ---------------- */
+static nvs_handle_t s_nvs;
+static bool s_nvs_ok;
 
-// 各外设初始化结果:失败的项在菜单里标 [FAIL] 且不允许进入。
-static bool s_ok[DEMO_COUNT];
-
-static lv_obj_t *s_menu_scr;
-static lv_obj_t *s_cards[DEMO_COUNT];
-static lv_obj_t *s_rows[DEMO_COUNT];
-static lv_obj_t *s_mascot;
-static demo_navigation_t s_navigation;
-static QueueHandle_t s_input_queue;
-static TaskHandle_t s_input_task;
-static volatile bool s_input_ready;
-
-static void menu_refresh(void) {
-    for (size_t i = 0; i < DEMO_COUNT; i++) {
-        lv_label_set_text_fmt(s_rows[i], "%s%s",
-                              DEMOS[i].name,
-                              s_ok[i] ? "" : "  [FAIL]");
-        ui_pixel_set_selected(s_cards[i], i == s_navigation.selected, s_ok[i]);
-        lv_obj_set_style_text_color(s_rows[i],
-            s_ok[i] ? lv_color_hex(UI_INK) : lv_color_hex(0x7A2020), 0);
+static bool store_open(void)
+{
+    if (s_nvs_ok) return true;
+    esp_err_t e = nvs_flash_init();
+    if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        e = nvs_flash_init();
     }
+    if (e != ESP_OK || nvs_open("beyond", NVS_READWRITE, &s_nvs) != ESP_OK) return false;
+    s_nvs_ok = true;
+    return true;
 }
 
-static void menu_build(void) {
-    s_menu_scr = ui_pixel_screen_create("FoloToy");
-
-    for (size_t i = 0; i < DEMO_COUNT; i++) {
-        int x = 11 + (int)(i % 2) * 112;
-        int y = 52 + (int)(i / 2) * 47;
-        s_cards[i] = ui_pixel_panel_create(s_menu_scr, x, y, 102, 40, UI_PAPER);
-        s_rows[i] = lv_label_create(s_cards[i]);
-        lv_obj_set_style_text_font(s_rows[i], &lv_font_montserrat_14, 0);
-        lv_obj_set_style_text_align(s_rows[i], LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(s_rows[i]);
-    }
-
-    s_mascot = ui_pixel_mascot_create(s_menu_scr, 101, 242);
-
-    menu_refresh();
-    lv_screen_load(s_menu_scr);
+static void store_save(void)
+{
+    if (!store_open()) return;
+    uint8_t *buf = malloc(sizeof(be_game_t));
+    if (!buf) { ESP_LOGW(TAG, "save: no memory"); return; }
+    size_t n = be_save(&s_game, buf, sizeof(be_game_t));
+    esp_err_t e = nvs_set_blob(s_nvs, "world", buf, n);
+    if (e == ESP_OK) e = nvs_commit(s_nvs);
+    free(buf);
+    ESP_LOGI(TAG, "saved %u bytes (%s)", (unsigned)n, esp_err_to_name(e));
 }
 
-static void enter_menu(void) {
-    menu_build();
+static bool store_load(void)
+{
+    if (!store_open()) return false;
+    size_t n = 0;
+    if (nvs_get_blob(s_nvs, "world", NULL, &n) != ESP_OK || n > sizeof(be_game_t)) return false;   // older saves are smaller
+    uint8_t *buf = malloc(sizeof(be_game_t));
+    if (!buf) return false;
+    bool ok = nvs_get_blob(s_nvs, "world", buf, &n) == ESP_OK && be_load(&s_game, buf, n);
+    free(buf);
+    return ok;
 }
 
-static demo_nav_input_t navigation_input(bsp_btn_t btn, bsp_btn_ev_t event) {
-    if (event == BSP_BTN_LONG && btn == BSP_BTN_OK) return DEMO_NAV_INPUT_OK_LONG;
-    if (event != BSP_BTN_CLICK) return DEMO_NAV_INPUT_OTHER;
-    if (btn == BSP_BTN_UP) return DEMO_NAV_INPUT_UP_CLICK;
-    if (btn == BSP_BTN_DOWN) return DEMO_NAV_INPUT_DOWN_CLICK;
-    if (btn == BSP_BTN_OK) return DEMO_NAV_INPUT_OK_CLICK;
-    return DEMO_NAV_INPUT_OTHER;
+static void settings_load(void)
+{
+    if (!store_open()) return;
+    uint8_t v;
+    if (nvs_get_u8(s_nvs, "speed", &v) == ESP_OK) s_nav.speed = v & 3;
+    if (nvs_get_u8(s_nvs, "bright", &v) == ESP_OK && v >= 20 && v <= 100) s_nav.bright = v;
+    if (nvs_get_u8(s_nvs, "vol", &v) == ESP_OK && v <= 100) s_nav.volume = v;
+    if (nvs_get_u8(s_nvs, "asleep", &v) == ESP_OK) s_nav.autosleep = v ? 1 : 0;
+    uint32_t h;
+    if (nvs_get_u32(s_nvs, "help2", &h) == ESP_OK) s_nav.help_seen = h;
+    size_t rn = sizeof(s_nav.runs);
+    if (nvs_get_blob(s_nvs, "runs", NULL, &rn) == ESP_OK && rn == sizeof(s_nav.runs)) nvs_get_blob(s_nvs, "runs", s_nav.runs, &rn);
 }
 
-static void process_input(const input_event_t *input) {
-    demo_nav_input_t nav_input = navigation_input(input->btn, input->event);
-
-    if (s_navigation.active >= 0) {
-        demo_nav_result_t result = demo_navigation_handle(&s_navigation, nav_input, true);
-        const demo_entry_t *demo = &DEMOS[result.index];
-        if (result.action == DEMO_NAV_ACTION_EXIT) {
-            esp_err_t e = demo->stop ? demo->stop() : ESP_OK;
-            if (e != ESP_OK) {
-                ESP_LOGE(TAG, "%s 页面停止失败: %s", demo->name, esp_err_to_name(e));
-                return;
-            }
-            if (!bsp_lvgl_lock(500)) return;
-            demo->exit();
-            demo_navigation_complete_exit(&s_navigation);
-            enter_menu();
-            bsp_lvgl_unlock();
-        } else if (result.action == DEMO_NAV_ACTION_FORWARD) {
-            demo->key(input->btn, input->event);
-        }
-        return;
-    }
-
-    if (nav_input == DEMO_NAV_INPUT_OTHER || nav_input == DEMO_NAV_INPUT_OK_LONG) return;
-    if (!bsp_lvgl_lock(500)) return;
-    demo_nav_result_t result = demo_navigation_handle(
-        &s_navigation, nav_input, s_ok[s_navigation.selected]);
-    if (result.action == DEMO_NAV_ACTION_REFRESH) {
-        menu_refresh();
-        ui_pixel_mascot_jump(s_mascot);
-    } else if (result.action == DEMO_NAV_ACTION_ENTER) {
-        const demo_entry_t *demo = &DEMOS[result.index];
-        ui_pixel_mascot_jump(s_mascot);
-        lv_obj_delete(s_menu_scr);
-        s_menu_scr = NULL;
-        s_mascot = NULL;
-        demo->enter();
-        bsp_lvgl_unlock();
-
-        esp_err_t e = demo->start ? demo->start() : ESP_OK;
-        if (e != ESP_OK) {
-            ESP_LOGE(TAG, "%s 页面启动失败: %s", demo->name, esp_err_to_name(e));
-        }
-        return;
-    }
-    bsp_lvgl_unlock();
+static void settings_save(void)
+{
+    if (!store_open()) return;
+    nvs_set_u8(s_nvs, "speed", (uint8_t)s_nav.speed);
+    nvs_set_u8(s_nvs, "bright", (uint8_t)s_nav.bright);
+    nvs_set_u8(s_nvs, "vol", (uint8_t)s_nav.volume);
+    nvs_set_u8(s_nvs, "asleep", (uint8_t)s_nav.autosleep);
+    nvs_set_u32(s_nvs, "help2", s_nav.help_seen);
+    nvs_set_blob(s_nvs, "runs", s_nav.runs, sizeof(s_nav.runs));
+    nvs_commit(s_nvs);
 }
 
-static void input_task(void *arg) {
+/* ---------------- sound: short tone sequences on a task ---------------- */
+#define SR 16000
+static QueueHandle_t s_sfx_q;
+static bool s_audio_ok;
+static volatile bool s_audio_off;
+
+typedef struct { uint16_t hz, ms; } tone_t;
+static const tone_t k_seq_move[]  = { { 880, 18 }, { 0, 0 } };
+static const tone_t k_seq_ok[]    = { { 660, 30 }, { 990, 40 }, { 0, 0 } };
+static const tone_t k_seq_back[]  = { { 520, 30 }, { 0, 0 } };
+static const tone_t k_seq_deny[]  = { { 220, 90 }, { 0, 0 } };
+static const tone_t k_seq_event[] = { { 523, 70 }, { 659, 70 }, { 784, 110 }, { 0, 0 } };
+static const tone_t k_seq_space[] = { { 392, 80 }, { 523, 80 }, { 784, 80 }, { 1047, 160 }, { 0, 0 } };
+static const tone_t k_seq_war[]   = { { 196, 120 }, { 147, 180 }, { 0, 0 } };
+static const tone_t k_seq_fanfare[] = { { 523, 90 }, { 523, 60 }, { 659, 90 }, { 784, 120 }, { 0, 40 }, { 659, 80 }, { 1047, 220 }, { 0, 0 } };
+static const tone_t k_seq_launch[]  = { { 110, 90 }, { 131, 90 }, { 165, 90 }, { 220, 90 }, { 330, 90 }, { 494, 90 }, { 740, 90 }, { 1109, 160 }, { 0, 0 } };
+static const tone_t k_seq_newyear[] = { { 1319, 50 }, { 1568, 70 }, { 0, 0 } };
+static const tone_t *const k_seqs[] = { NULL, k_seq_move, k_seq_ok, k_seq_back, k_seq_deny, k_seq_event, k_seq_space, k_seq_war,
+                                        k_seq_fanfare, k_seq_launch, k_seq_newyear };
+
+static void audio_task(void *arg)
+{
     (void)arg;
-    input_event_t input;
+    static int16_t buf[256];
+    int id;
     for (;;) {
-        if (xQueueReceive(s_input_queue, &input, portMAX_DELAY) == pdTRUE) {
-            process_input(&input);
+        if (xQueueReceive(s_sfx_q, &id, portMAX_DELAY) != pdTRUE) continue;
+        const tone_t *t = k_seqs[id];
+        for (; t && t->ms; t++) {
+            int total = SR * t->ms / 1000;
+            float ph = 0, inc = 2.0f * (float)M_PI * t->hz / SR;
+            for (int done = 0; done < total && !s_audio_off;) {
+                int n = total - done > 256 ? 256 : total - done;
+                for (int i = 0; i < n; i++) {
+                    int k = done + i;
+                    float env = k < 80 ? k / 80.0f : (total - k < 200 ? (total - k) / 200.0f : 1.0f);
+                    buf[i] = (int16_t)(sinf(ph) * 5000.0f * env);
+                    ph += inc;
+                    if (ph > 6.2831853f) ph -= 6.2831853f;
+                }
+                bsp_audio_write(buf, (size_t)n * 2);
+                done += n;
+            }
         }
     }
 }
 
-static esp_err_t input_dispatch_init(void) {
-    s_input_queue = xQueueCreate(INPUT_QUEUE_DEPTH, sizeof(input_event_t));
-    if (!s_input_queue) return ESP_ERR_NO_MEM;
-    if (xTaskCreate(input_task, "demo_input", 4096, NULL, 5, &s_input_task) != pdPASS) {
-        vQueueDelete(s_input_queue);
-        s_input_queue = NULL;
-        return ESP_ERR_NO_MEM;
-    }
-    return ESP_OK;
+static void sfx(int id)
+{
+    if (!s_audio_ok || s_audio_off || !s_nav.volume || id <= 0 || id >= (int)(sizeof(k_seqs) / sizeof(k_seqs[0]))) return;
+    xQueueSend(s_sfx_q, &id, 0);
 }
 
-static void input_dispatch_deinit(void) {
-    s_input_ready = false;
-    if (s_input_task) {
-        vTaskDelete(s_input_task);
-        s_input_task = NULL;
-    }
-    if (s_input_queue) {
-        vQueueDelete(s_input_queue);
-        s_input_queue = NULL;
-    }
+static void audio_init(void)
+{
+    if (bsp_audio_init() != ESP_OK) { ESP_LOGW(TAG, "no audio"); return; }
+    if (bsp_audio_set_format(SR, 16, 1) != ESP_OK) return;
+    bsp_audio_set_volume((uint8_t)s_nav.volume);
+    s_sfx_q = xQueueCreate(4, sizeof(int));
+    if (!s_sfx_q) return;
+    xTaskCreate(audio_task, "sfx", 3072, NULL, 5, NULL);
+    s_audio_ok = true;
 }
 
-// Waking from deep sleep by key reboots the chip while that key is still held: the
-// button component starts a few hundred milliseconds later, registers a press that
-// is already down, and grades it a long press once it has been down for its
-// threshold (500 ms here), so an unintended action fires almost immediately. Drop
-// key actions until that press comes up; the deadline is only a safety net so a
-// stuck key cannot leave the pad dead. The state machine lives in key_guard.h so it
-// can be unit-tested without the rest of the demo.
-#define KEY_GUARD_MAX_US (10LL * 1000 * 1000)
-static key_guard_t s_key_guard;
+/* ---------------- input ---------------- */
+typedef struct { bsp_btn_t btn; bsp_btn_ev_t ev; } key_ev_t;
+static QueueHandle_t s_keys;
 
-// button callbacks run on the shared esp_timer task; enqueue only and return immediately.
-static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
+static void on_button(bsp_btn_t btn, bsp_btn_ev_t ev, void *user)
+{
     (void)user;
-    // Consume the guard before the readiness check: a release can arrive after the
-    // post-init voltage sample but before input dispatch is ready, and dropping it
-    // here would leave the guard armed to swallow the next real press.
-    const bool was_armed = s_key_guard.armed;
-    if (key_guard_consume(&s_key_guard, ev == BSP_BTN_RELEASE, esp_timer_get_time())) {
-        // The release and the deadline both arrive on this task; log the disarm
-        // transition once it happens.
-        if (was_armed && !s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键已松手,按键恢复响应");
-        }
-        return;
-    }
-    if (!s_input_ready || !s_input_queue) return;
-    const input_event_t input = { .btn = btn, .event = ev };
-    (void)xQueueSend(s_input_queue, &input, 0);
+    key_ev_t k = { btn, ev };
+    if (s_keys) xQueueSend(s_keys, &k, 0);
 }
 
-void app_main(void) {
-    ESP_LOGI(TAG, "FoloToy AI Passport BSP demo 启动");
-    const uint32_t wake_causes = esp_sleep_get_wakeup_causes();
-    if (wake_causes & ~(1u << ESP_SLEEP_WAKEUP_UNDEFINED)) {
-        ESP_LOGI(TAG, "休眠唤醒原因位图: 0x%02x", (unsigned)wake_causes);
-    }
-    // 按键唤醒时,那颗键在整个启动期间还按着。先挡住它的动作(见 on_key)。
-    if (wake_causes & (1u << ESP_SLEEP_WAKEUP_GPIO)) {
-        key_guard_arm(&s_key_guard, esp_timer_get_time(), KEY_GUARD_MAX_US);
-        ESP_LOGI(TAG, "按键唤醒:先屏蔽按键动作,直到那颗键松手");
-    }
+/* ---------------- sleep and wake report ---------------- */
+static bool s_sleeping;
+static int64_t s_last_input;
+static uint32_t s_sleep_months, s_sleep_log;
+static int32_t s_sleep_pop;
 
-    bsp_i2c_init();
-    bsp_i2c_scan();
+static void go_sleep(void)
+{
+    if (s_sleeping) return;
+    s_sleeping = true;
+    s_sleep_months = s_game.months;
+    s_sleep_log = s_game.log_total;
+    s_sleep_pop = be_nation_pop(&s_game, 0);
+    store_save();
+    bsp_display_backlight(0);
+    if (s_audio_ok) { s_audio_off = true; vTaskDelay(pdMS_TO_TICKS(50)); bsp_audio_sleep(); }
+    ESP_LOGI(TAG, "sleep");
+}
 
-    // 屏幕是本 demo 的 UI 载体,失败就没有菜单可言 —— 打清楚日志后退出,
-    // 不做"串口菜单"降级(那会让本文件复杂一倍,违背参考示例的初衷)。
-    if (bsp_display_init() != ESP_OK || !bsp_lvgl_init()) {
-        ESP_LOGE(TAG, "显示/LVGL 初始化失败,demo 无法继续。"
-                      "检查 SPI 接线(MOSI=%d SCLK=%d CS=%d DC=%d BL=%d)",
-                 BSP_LCD_MOSI, BSP_LCD_SCLK, BSP_LCD_CS, BSP_LCD_DC, BSP_LCD_BL);
-        return;
+static void wake_up(void)
+{
+    s_sleeping = false;
+    bsp_display_backlight((uint8_t)s_nav.bright);
+    if (s_audio_ok) { bsp_audio_wake(); s_audio_off = false; }
+    uint32_t months = s_game.months - s_sleep_months;
+    if (months == 0) return;
+    char txt[400];
+    int n = snprintf(txt, sizeof(txt), "While you rested\n%u years %u months passed.\nPeople %+ld\nNew chronicle entries: %u\n",
+                     (unsigned)(months / 12), (unsigned)(months % 12),
+                     (long)(be_nation_pop(&s_game, 0) - s_sleep_pop), (unsigned)(s_game.log_total - s_sleep_log));
+    for (int i = 0; i < BE_CITIZENS && n < (int)sizeof(txt) - 60; i++) {
+        const be_citizen_t *c = &s_game.cit[i];
+        if (c->used && c->fav)
+            n += snprintf(txt + n, sizeof(txt) - n, "\n%s: food %d, health %d", c->first, c->food, c->health);
     }
-    bsp_display_backlight(100);
+    if (s_game.decision && n < (int)sizeof(txt) - 40) n += snprintf(txt + n, sizeof(txt) - n, "\n\nA decision awaits you!");
+    snprintf(txt + n, sizeof(txt) - n, "\n\nPress any button");
+    if (bsp_lvgl_lock(200)) { be_ui_show_report(txt); bsp_lvgl_unlock(); }
+    sfx(BEV_SFX_EVENT);
+}
 
-    demo_navigation_init(&s_navigation, DEMO_COUNT);
-
-    // 其余外设单项失败不阻塞:菜单里标 [FAIL],其他项照常可测。
-    s_ok[0] = true;                                   // Display 已确认可用
-    esp_err_t input_err = input_dispatch_init();
-    esp_err_t button_err = input_err == ESP_OK
-                         ? bsp_button_init(on_key, NULL)
-                         : ESP_ERR_INVALID_STATE;
-    s_ok[1] = input_err == ESP_OK && button_err == ESP_OK;
-    if (input_err != ESP_OK) {
-        ESP_LOGE(TAG, "按键事件任务创建失败: %s", esp_err_to_name(input_err));
-    } else if (button_err != ESP_OK) {
-        ESP_LOGE(TAG, "按键初始化失败: %s", esp_err_to_name(button_err));
-        input_dispatch_deinit();
-    } else if (s_key_guard.armed) {
-        // 若唤醒键在按键驱动启动前就已松手,组件不会产生 release 事件,守卫会一直
-        // 拦到兜底。初始化完成后按真实电压同步一次:已松手立即撤防。
-        const bool released = bsp_button_read_mv() >= BSP_BTN_MV_RELEASED_MIN;
-        key_guard_sync_released(&s_key_guard, released);
-        if (!s_key_guard.armed) {
-            ESP_LOGI(TAG, "唤醒键在按键驱动启动前已松手,提前撤防");
-        }
+/* ---------------- main ---------------- */
+static int month_ms(int speed)
+{
+    switch (speed) {
+    case 1: return 2000;
+    case 2: return 900;
+    case 3: return 250;
+    default: return 0;
     }
-    s_ok[2] = (bsp_audio_init() == ESP_OK);
-    s_ok[3] = (bsp_battery_init() == ESP_OK);
-    s_ok[4] = true;                                    // 页面内按需初始化并显示错误
-    s_ok[5] = true;
-    s_ok[6] = true;
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "Beyond Earth starting, game state %u bytes", (unsigned)sizeof(be_game_t));
+    ESP_ERROR_CHECK(bsp_display_init());
+    if (!bsp_lvgl_init()) { ESP_LOGE(TAG, "lvgl init failed"); return; }
+
+    bev_init(&s_nav);
+    settings_load();
+    bsp_display_backlight((uint8_t)s_nav.bright);
+    if (bsp_lvgl_lock(500)) { be_ui_splash(); bsp_lvgl_unlock(); }
+
+    s_keys = xQueueCreate(16, sizeof(key_ev_t));
+    ESP_ERROR_CHECK(bsp_button_init(on_button, NULL));
+
+    int64_t t0 = esp_timer_get_time();
+    if (!store_load()) {
+        be_init(&s_game, esp_random());
+        s_nav.depth = 1;                       // first run: choose the era, map and rivals
+        s_nav.scr[1] = BEV_CONFIRM_NEW;
+        ESP_LOGI(TAG, "new world");
+    } else {
+        ESP_LOGI(TAG, "world loaded: %d", s_game.year);
+    }
+    int64_t wait = 1500000 - (esp_timer_get_time() - t0);
+    if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait / 1000));
 
     if (bsp_lvgl_lock(1000)) {
-        enter_menu();
+        be_ui_create();
+        bev_build(&s_nav, &s_game, &s_view);
+        be_ui_render(&s_game, &s_view, s_nav.speed);
         bsp_lvgl_unlock();
-        s_input_ready = true;
     }
+    audio_init();
+    ESP_LOGI(TAG, "free heap %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
 
-    ESP_LOGI(TAG, "就绪:Display=%d Button=%d Audio=%d Battery=%d",
-             s_ok[0], s_ok[1], s_ok[2], s_ok[3]);
+    int64_t last_month = esp_timer_get_time(), last_ui = 0, last_save = esp_timer_get_time();
+    s_last_input = esp_timer_get_time();
+    uint8_t last_decision = 0;
+    uint16_t last_log = s_game.log_total;
+    bool dirty = true;
+
+    for (;;) {
+        int64_t now = esp_timer_get_time();
+        key_ev_t k;
+        while (xQueueReceive(s_keys, &k, 0) == pdTRUE) {
+            if (k.ev != BSP_BTN_CLICK && k.ev != BSP_BTN_LONG) continue;
+            s_last_input = now;
+            if (s_sleeping) { wake_up(); xQueueReset(s_keys); break; }
+            if (be_ui_report_open()) {
+                if (bsp_lvgl_lock(200)) { be_ui_hide_report(); bsp_lvgl_unlock(); }
+                continue;
+            }
+            int key = k.btn == BSP_BTN_UP ? 0 : k.btn == BSP_BTN_DOWN ? 1 : 2;
+            bev_key(&s_nav, &s_game, key, k.ev == BSP_BTN_LONG ? 1 : 0);
+            sfx(s_nav.sfx);
+            if (s_nav.toast[0] && bsp_lvgl_lock(200)) { be_ui_toast(s_nav.toast); bsp_lvgl_unlock(); }
+            s_nav.toast[0] = 0;
+            if (s_nav.settings_changed) {
+                s_nav.settings_changed = false;
+                bsp_display_backlight((uint8_t)s_nav.bright);
+                if (s_audio_ok) bsp_audio_set_volume((uint8_t)s_nav.volume);
+                settings_save();
+            }
+            switch (s_nav.cmd) {
+            case BEV_CMD_SAVE:
+                store_save();
+                if (bsp_lvgl_lock(200)) { be_ui_toast("Saved"); bsp_lvgl_unlock(); }
+                break;
+            case BEV_CMD_NEW:
+                be_init_world(&s_game, esp_random(), s_nav.new_opt[0], s_nav.new_opt[1], s_nav.new_opt[2]);
+                store_save();
+                last_log = s_game.log_total;
+                if (bsp_lvgl_lock(200)) { be_ui_toast("A new world is born"); bsp_lvgl_unlock(); }
+                break;
+            case BEV_CMD_SLEEP: go_sleep(); break;
+            default: break;
+            }
+            s_nav.cmd = BEV_CMD_NONE;
+            dirty = true;
+        }
+
+        // the world clock (slow while the screen sleeps, stopped on a pending decision)
+        int ms = month_ms(s_sleeping ? (s_nav.speed ? 1 : 0) : (s_nav.help_open || s_nav.title) ? 0 : s_nav.speed);
+        if (ms && now - last_month >= (int64_t)ms * 1000) {
+            last_month = now;
+            be_step(&s_game);
+            dirty = true;
+            if (bev_check_run(&s_nav, &s_game)) {   // the run ended: keep its score, sound the end
+                settings_save(); s_nav.settings_changed = false;
+                if (!s_sleeping) sfx(s_game.ext.ended ? BEV_SFX_FANFARE : BEV_SFX_WAR);
+            }
+            if (!s_sleeping && s_game.log_total != last_log) {
+                const be_log_t *l = be_log_get(&s_game, 0);
+                if (l && (l->kind == BE_LOG_SPACE)) sfx(BEV_SFX_SPACE);
+                else if (l && l->kind == BE_LOG_WAR) sfx(BEV_SFX_WAR);
+            } else if (!s_sleeping && s_game.month == 0) {
+                sfx(BEV_SFX_NEWYEAR);
+            }
+            last_log = s_game.log_total;
+        }
+        if (s_game.ach_new) {
+            if (!s_sleeping) {
+                char t[48];
+                snprintf(t, sizeof(t), "Achievement: %s", be_ach_name(s_game.ach_new - 1));
+                be_era_text(s_game.era, t, sizeof(t));
+                if (bsp_lvgl_lock(200)) { be_ui_toast(t); bsp_lvgl_unlock(); }
+                sfx(BEV_SFX_FANFARE);
+            }
+            s_game.ach_new = 0;
+        }
+        if (s_game.decision != last_decision) {
+            last_decision = s_game.decision;
+            if (s_game.decision && !s_sleeping) sfx(BEV_SFX_EVENT);
+        }
+
+        // pixel scenes animate at about 7 frames a second, menus refresh twice a second
+        int64_t period = (s_view.is_map || s_view.is_scene) ? 150000 : 500000;
+        if (!s_sleeping && (dirty || now - last_ui > period) && now - last_ui > 60000) {
+            if (bsp_lvgl_lock(100)) {
+                bev_build(&s_nav, &s_game, &s_view);
+                be_ui_render(&s_game, &s_view, s_nav.speed);
+                be_ui_tick();
+                bsp_lvgl_unlock();
+                dirty = false;
+                last_ui = now;
+            }
+        }
+        if (now - last_save > 120000000LL) { last_save = now; store_save(); }
+        if (!s_sleeping && s_nav.autosleep && !be_ui_report_open() && now - s_last_input > 60000000LL) go_sleep();
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
 }
