@@ -50,7 +50,7 @@ typedef struct {
     int focus;           // citizen shown in the town, -1 = whole town
     int cur_x, cur_y;    // cursor pixel position on the map, -1 hidden
     int cur_kind;        // 0 city, 1 realm button, 2 moon, 3 mars
-    char info[4][48];    // world info panel lines
+    char info[4][64];    // world info panel lines
     uint8_t info_color[4];
 } bev_view_t;
 

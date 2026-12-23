@@ -59,7 +59,7 @@ static const word_t k_dragons[] = {
     { "Scholar", "Mage" }, { "scholar", "mage" }, { "Scientist", "Mage" },
     { "Botanist", "Herbalist" }, { "Ice miner", "Cloud miner" }, { "Researcher", "Lorekeeper" }, { "Supplier", "Porter" },
     { "Flight Commander", "Rider Captain" }, { "Chief Scientist", "Archmage" }, { "Commander", "Captain" },
-    { "Martian", "Isle-born" }, { "Mars", "Skyhold" }, { "Moon", "Cloudreach" }, { "Earth", "the lowlands" },
+    { "Martian", "Isle-born" }, { "Mars", "Skyhold" }, { "Moon", "Cloudreach" }, { "the Moon", "Cloudreach" }, { "Earth", "the lowlands" },
     { "Satellite", "Scout dragon" }, { "satellite", "scout dragon" }, { "satellites", "scout dragons" },
     { "Rocket", "Dragon" }, { "rocket", "dragon" }, { "Rockets", "Dragons" }, { "rockets", "dragons" },
     { "Launch", "Fly" }, { "launch", "fly" }, { "Launches", "Flights" }, { "launches", "flights" },
@@ -84,7 +84,7 @@ static const word_t k_sail[] = {
     { "labs", "observatories" },
     { "Astronaut", "Sailor" }, { "astronaut", "sailor" }, { "Astronauts", "Sailors" },
     { "Flight Commander", "Admiral" }, { "Chief Scientist", "Royal Astronomer" }, { "Commander", "Admiral" },
-    { "Martian", "Farshore-born" }, { "Mars", "Farshore" }, { "Moon", "the Near Isles" }, { "Earth", "home" },
+    { "Martian", "Farshore-born" }, { "Mars", "Farshore" }, { "Moon", "the Near Isles" }, { "the Moon", "the Near Isles" }, { "Earth", "home" },
     { "Satellite", "Scout ship" }, { "satellite", "scout ship" }, { "satellites", "scout ships" },
     { "Rocket", "Ship" }, { "rocket", "ship" }, { "Rockets", "Ships" }, { "rockets", "ships" },
     { "Launch", "Sail" }, { "launch", "sail" }, { "Launches", "Voyages" }, { "launches", "voyages" },
@@ -99,7 +99,7 @@ static const word_t k_sail[] = {
 static const word_t k_fall[] = {
     { "Rocketry", "Old Rockets" }, { "Electricity", "Power Grid" }, { "Computing", "Old Computers" },
     { "Lab", "Archive" }, { "Labs", "Archives" }, { "labs", "archives" },
-    { "Moon", "Moonfall" }, { "Earth", "the Wastes" }, { "stars", "lost stars" },
+    { "Moon", "Moonfall" }, { "the Moon", "Moonfall" }, { "Earth", "the Wastes" }, { "stars", "lost stars" },
     { "Scholar", "Scavenger" }, { "scholar", "scavenger" },
     { "Ice miner", "Digger" }, { "Researcher", "Tinkerer" }, { "Supplier", "Scrounger" },
 };

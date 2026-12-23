@@ -115,20 +115,20 @@ const char *be_trait_name(const be_citizen_t *c, int idx)
 const char *be_activity(const be_game_t *g, int i)
 {
     const be_citizen_t *c = &g->cit[i];
-    if (c->health < 30) return "Unwell, resting at home";
-    if (c->food < 25) return "Hungry, looking for food";
-    if (c->mood < 25) return "Unhappy and brooding";
+    if (c->health < 30) return "Unwell, resting";
+    if (c->food < 25) return "Hungry";
+    if (c->mood < 25) return "Unhappy";
     if (c->age < 16) return "Playing near home";
     if (g->city[c->city].site != BE_SITE_EARTH) {
-        static const char *const d[BE_R_COUNT] = { "Tending the greenhouse", "Cutting ice", "Running experiments",
-                                                   "Keeping the stores", "Fixing the air plant", "Flying the shuttle" };
+        static const char *const d[BE_R_COUNT] = { "In the greenhouse", "Cutting ice", "Running experiments",
+                                                   "Keeping the stores", "Fixing the air", "Flying the shuttle" };
         return d[c->role < BE_R_COUNT ? c->role : 0];
     }
     if (c->title == 1) return "Governing the town";
     if (c->title == 2) return "Inspecting the troops";
     if (c->title == 3) return "Leading the research";
     static const char *const r[BE_R_COUNT] = { "Tending the fields", "Digging in the mine", "Studying at the lab",
-                                               "Trading at the market", "Drilling at the barracks", "Training for space" };
+                                               "At the market", "At the barracks", "Training for space" };
     return r[c->role < BE_R_COUNT ? c->role : 0];
 }
 
@@ -1074,7 +1074,7 @@ static void random_event(be_game_t *g)
         be_log(g, BE_LOG_BAD, "Plague in %s: %d dead", c->name, lost);
     } else if (roll < 25) {
         int b = rnd(g, BE_B_REFINERY + 1);
-        if (c->lvl[b]) { c->lvl[b]--; be_log(g, BE_LOG_BAD, "Earthquake in %s wrecks a %s", c->name, k_bld[b]); }
+        if (c->lvl[b]) { c->lvl[b]--; be_log(g, BE_LOG_BAD, "Earthquake in %s: %s damaged", c->name, k_bld[b]); }
     } else if (roll < 40) {
         c->happy = (uint8_t)clampi(c->happy + 15, 0, 100);
         be_log(g, BE_LOG_GOOD, "A festival lifts spirits in %s", c->name);

@@ -42,7 +42,8 @@ Flash the merged image at `0x0`. A full flash erases saved worlds and best runs.
 ## Status
 
 Builds and passes FoloToy's validation gate and the game's host tests. Version 0.6.0
-has run on a real Passport (owner's report, 2026-12-23).
+has run on a real Passport (owner's report, 2026-12-23). Version 0.6.1 only fixes text
+layout (long lines wrap instead of being cut) and has run in FoloToy's web simulator.
 
 ## Licence
 

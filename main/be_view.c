@@ -111,23 +111,23 @@ static void build_world(const be_game_t *g, bev_view_t *v)
     if (it < 0) {
         const be_nation_t *P = &g->nation[0];
         v->cur_kind = 1;
-        snprintf(v->info[0], 48, "%s", P->name);
+        snprintf(v->info[0], sizeof(v->info[0]), "%s", P->name);
         v->info_color[0] = BEV_C_N0;
         char goal[40];
         int pct;
-        if (be_goal(g, goal, sizeof(goal), &pct) >= 5) snprintf(v->info[1], 48, "%.40s", goal);   // won: no percentage
-        else snprintf(v->info[1], 48, "%.32s %d%%", goal, pct);
+        if (be_goal(g, goal, sizeof(goal), &pct) >= 5) snprintf(v->info[1], sizeof(v->info[1]), "%.40s", goal);   // won: no percentage
+        else snprintf(v->info[1], sizeof(v->info[1]), "%.32s %d%%", goal, pct);
         v->info_color[1] = BEV_C_ACCENT;
         int32_t sv[3];
         art_stat_values(g, 0, sv);
         char pop[12];
         if (sv[0] >= 10000) snprintf(pop, sizeof(pop), "%ldk", (long)(sv[0] / 1000 % 100000));
         else snprintf(pop, sizeof(pop), "%ld", (long)(sv[0] % 100000));
-        snprintf(v->info[2], 48, "Pop %s  Army %ld  Food %ld", pop, (long)(sv[1] % 1000000), (long)(P->food % 1000000));
+        snprintf(v->info[2], sizeof(v->info[2]), "Pop %s  Army %ld  Food %ld", pop, (long)(sv[1] % 1000000), (long)(P->food % 1000000));
         (void)P;
         v->info_color[2] = BEV_C_DIM;
         bool urgent;
-        snprintf(v->info[3], 48, "%s", be_advice(g, &urgent));
+        snprintf(v->info[3], sizeof(v->info[3]), "%s", be_advice(g, &urgent));
         v->info_color[3] = urgent ? BEV_C_BAD : BEV_C_SPACE;
         return;
     } else {
@@ -139,23 +139,23 @@ static void build_world(const be_game_t *g, bev_view_t *v)
         } else {
             v->cur_kind = c->site == BE_SITE_MOON ? 2 : 3;
         }
-        snprintf(v->info[0], 48, "%s", c->name);
+        snprintf(v->info[0], sizeof(v->info[0]), "%s", c->name);
         v->info_color[0] = ncolor(c->owner);
         if (c->site == BE_SITE_EARTH)
-            if (c->owner == BE_PLAYER) snprintf(v->info[1], 48, "Your %s city - %s", be_focus_name(c->focus), be_terrain_name(be_terrain(g, c->x, c->y)));
+            if (c->owner == BE_PLAYER) snprintf(v->info[1], sizeof(v->info[1]), "Your %s city - %s", be_focus_name(c->focus), be_terrain_name(be_terrain(g, c->x, c->y)));
             else if ((g->nation[0].war >> c->owner) & 1) {
-                snprintf(v->info[1], 48, "%s - at WAR with you", g->nation[c->owner].name);
+                snprintf(v->info[1], sizeof(v->info[1]), "%s - at WAR with you", g->nation[c->owner].name);
                 v->info_color[1] = BEV_C_BAD;
             }
-            else snprintf(v->info[1], 48, "%s - %s", g->nation[c->owner].name, be_terrain_name(be_terrain(g, c->x, c->y)));
+            else snprintf(v->info[1], sizeof(v->info[1]), "%s - %s", g->nation[c->owner].name, be_terrain_name(be_terrain(g, c->x, c->y)));
         else
-            snprintf(v->info[1], 48, "Colony on %s", be_site_name(c->site));
-        snprintf(v->info[2], 48, "Pop %ld  Mood %d  Families %d", (long)c->pop, c->happy, be_city_families(g, it));
+            snprintf(v->info[1], sizeof(v->info[1]), "Colony on %s", be_site_name(c->site));
+        snprintf(v->info[2], sizeof(v->info[2]), "Pop %ld  Mood %d  Families %d", (long)c->pop, c->happy, be_city_families(g, it));
         v->info_color[2] = BEV_C_DIM;
     }
     const be_log_t *l = be_log_get(g, 0);
     if (l) {
-        snprintf(v->info[3], 48, "%.47s", l->text);
+        snprintf(v->info[3], sizeof(v->info[3]), "%s", l->text);
         v->info_color[3] = l->kind == BE_LOG_BAD || l->kind == BE_LOG_WAR ? BEV_C_BAD :
                            l->kind == BE_LOG_GOOD ? BEV_C_GOOD : l->kind == BE_LOG_SPACE ? BEV_C_SPACE : BEV_C_ACCENT;
     }
@@ -180,44 +180,50 @@ static void town_info(const be_game_t *g, bev_view_t *v, int ci, int n)
     const be_city_t *c = &g->city[ci];
     for (int i = 0; i < 4; i++) { v->info[i][0] = 0; v->info_color[i] = BEV_C_TEXT; }
     if (v->focus < 0) {
-        snprintf(v->info[0], 48, "%s", c->name);
+        snprintf(v->info[0], sizeof(v->info[0]), "%s", c->name);
         v->info_color[0] = ncolor(c->owner);
         if (c->site == BE_SITE_EARTH) {
-            if (c->owner == BE_PLAYER) snprintf(v->info[1], 48, "%s city - %ld people", be_focus_name(c->focus), (long)c->pop);
-            else snprintf(v->info[1], 48, "%s - %ld people", g->nation[c->owner].name, (long)c->pop);
+            if (c->owner == BE_PLAYER) snprintf(v->info[1], sizeof(v->info[1]), "%s city - %ld people", be_focus_name(c->focus), (long)c->pop);
+            else snprintf(v->info[1], sizeof(v->info[1]), "%s - %ld people", g->nation[c->owner].name, (long)c->pop);
             int32_t f;
             be_city_flows(g, ci, &f, NULL, NULL, NULL);
-            snprintf(v->info[2], 48, "Food %+ld   Mood %d   Health %d", (long)f, c->happy, c->health);
+            snprintf(v->info[2], sizeof(v->info[2]), "Food %+ld   Mood %d   Health %d", (long)f, c->happy, c->health);
             v->info_color[2] = f < 0 || c->happy < 30 ? BEV_C_BAD : BEV_C_DIM;
         } else {
-            snprintf(v->info[1], 48, "Colony on %s - %ld colonists", be_site_name(c->site), (long)c->pop);
+            snprintf(v->info[1], sizeof(v->info[1]), "Colony on %s - %ld colonists", be_site_name(c->site), (long)c->pop);
             int mo = be_colony_months_of_o2(g, ci);
-            if (mo >= 99) snprintf(v->info[2], 48, "Air steady   Food %d   Power %+d", c->cfood, c->power);
-            else snprintf(v->info[2], 48, "Air for %d months!   Food %d", mo, c->cfood);
+            if (mo >= 99) snprintf(v->info[2], sizeof(v->info[2]), "Air steady   Food %d   Power %+d", c->cfood, c->power);
+            else snprintf(v->info[2], sizeof(v->info[2]), "Air for %d months!   Food %d", mo, c->cfood);
             v->info_color[2] = mo < 6 ? BEV_C_BAD : BEV_C_DIM;
         }
-        snprintf(v->info[3], 48, n ? "DOWN: meet %d people   UP: back" : "UP or DOWN: back to the map", n);
+        snprintf(v->info[3], sizeof(v->info[3]), n ? "DOWN: meet %d people   UP: back" : "UP or DOWN: back to the map", n);
         v->info_color[3] = BEV_C_SPACE;
         for (int i = 0; i < g->log_count && i < 8; i++) {
             const be_log_t *l = be_log_get(g, i);
             if (strstr(l->text, c->name)) {
-                snprintf(v->info[3], 48, "%.47s", l->text);
+                snprintf(v->info[3], sizeof(v->info[3]), "%s", l->text);
                 v->info_color[3] = l->kind == BE_LOG_BAD || l->kind == BE_LOG_WAR ? BEV_C_BAD : BEV_C_ACCENT;
                 break;
             }
         }
     } else {
         const be_citizen_t *p = &g->cit[v->focus];
-        snprintf(v->info[0], 48, "%s%s %s, %d", p->fav ? "* " : "", p->first, g->fam[p->family].name, p->age);
+        snprintf(v->info[0], sizeof(v->info[0]), "%s%s %s, %d", p->fav ? "* " : "", p->first, g->fam[p->family].name, p->age);
         v->info_color[0] = p->fav ? BEV_C_ACCENT : BEV_C_TEXT;
-        if (p->title) snprintf(v->info[1], 48, "%s - %s", be_title_name(p->title), be_activity(g, v->focus));
-        else snprintf(v->info[1], 48, "%s - %s", p->age < 16 ? "Child" : be_role_name(p->role), be_activity(g, v->focus));
+        const char *who = p->title ? be_title_name(p->title) : p->age < 16 ? "Child" : be_role_name(p->role);
+        const char *act = be_activity(g, v->focus);
         v->info_color[1] = BEV_C_SPACE;
-        snprintf(v->info[2], 48, "%s - person %d of %d", be_trait_name(p, v->focus), v->sel, n);
+        if (strlen(who) + strlen(act) > 32) {   // too long for one line: the job, then what they are doing
+            snprintf(v->info[1], sizeof(v->info[1]), "%s", who);
+            snprintf(v->info[2], sizeof(v->info[2]), "%s  (%d/%d)", act, v->sel, n);
+        } else {
+            snprintf(v->info[1], sizeof(v->info[1]), "%s - %s", who, act);
+            snprintf(v->info[2], sizeof(v->info[2]), "%s  (%d/%d)", be_trait_name(p, v->focus), v->sel, n);
+        }
         v->info_color[2] = BEV_C_DIM;
         int worst = p->food < p->health ? p->food : p->health;
         if (p->mood < worst) worst = p->mood;
-        snprintf(v->info[3], 48, "Food %d   Health %d   Mood %d", p->food, p->health, p->mood);
+        snprintf(v->info[3], sizeof(v->info[3]), "Food %d   Health %d   Mood %d", p->food, p->health, p->mood);
         v->info_color[3] = worst < 25 ? BEV_C_BAD : worst < 50 ? BEV_C_ACCENT : BEV_C_GOOD;
     }
 }
@@ -237,12 +243,12 @@ static void build_town(const be_game_t *g, bev_view_t *v, int ci)
                                                                      : "^v people  OK menu  hold v: help";
     town_info(g, v, ci, n);
     if (v->town_back) {
-        snprintf(v->info[0], 48, "< Back");
+        snprintf(v->info[0], sizeof(v->info[0]), "< Back");
         v->info_color[0] = BEV_C_ACCENT;
-        snprintf(v->info[1], 48, "Press OK to leave %s", g->city[ci].name);
+        snprintf(v->info[1], sizeof(v->info[1]), "Press OK to leave %s", g->city[ci].name);
         v->info_color[1] = BEV_C_TEXT;
         v->info[2][0] = 0;
-        snprintf(v->info[3], 48, "UP / DOWN: stay in town");
+        snprintf(v->info[3], sizeof(v->info[3]), "UP / DOWN: stay in town");
         v->info_color[3] = BEV_C_DIM;
     }
 }
