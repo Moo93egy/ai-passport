@@ -22,7 +22,7 @@ void art_fmt_num(char *out, int n, int32_t v);  // 950, 2.6k, 12k, 1.2M
 // the three values for nation n (people, army strength, food grown a month)
 void art_stat_values(const be_game_t *g, int n, int32_t out[3]);
 
-// Title (kind 1) or ending (kind 2) picture for the era.
+// Title (kind 1), colony ending (kind 2) or conquest ending (kind 3) picture for the era.
 void art_cover(uint16_t *buf, const be_game_t *g, int kind, uint32_t frame);
 
 // Time of day for a frame: 0 day, 1 dusk, 2 night, 3 dawn.

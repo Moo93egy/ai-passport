@@ -12,9 +12,14 @@ three rival nations to build a far colony that can live on its own.
   conquered cities may rise again.
 - **Choices that come back**: refugees you took in, a prodigy you schooled, a tribute you
   paid or a strike you broke can return years later with a new decision.
-- **Score and best runs**: reach the colony goal for an ending scene and a score (faster is
-  better); your five best runs are kept.
-- Seasons, 25 achievements, short sounds and a help page on every screen.
+- **Tales**: besides each era's main story, every world tells two of three era tales,
+  three chapters each, set in one of your cities and ending one of four ways.
+- **Great works**: eight wonders, each standing only once in the world, that you race the
+  rivals to build. Choose a science goal, pass laws, order buildings, recruit, and sign
+  trade pacts and alliances, all from simple lists.
+- **Two ways to win**: grow the far colony to self-sufficiency, or conquer every rival.
+  Each has its own ending scene and score bonus, and you can play on; your five best runs are kept.
+- Seasons, 30 achievements, short sounds and a help page on every screen.
 
 This branch is a fork of [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport):
 the BSP is unchanged and the baseline demo in `main/` is replaced by the game.
@@ -42,8 +47,9 @@ Flash the merged image at `0x0`. A full flash erases saved worlds and best runs.
 ## Status
 
 Builds and passes FoloToy's validation gate and the game's host tests. Version 0.6.0
-has run on a real Passport (owner's report, 2026-12-23). Version 0.6.1 only fixes text
-layout (long lines wrap instead of being cut) and has run in FoloToy's web simulator.
+has run on a real Passport (owner's report, 2026-12-23). Version 0.7.0 (great works, tales,
+laws and pacts pages, conquest victory) has run only in FoloToy's web simulator so far.
+Saves from 0.5 and 0.6 load in 0.7.
 
 ## Licence
 

@@ -1346,6 +1346,14 @@ void art_cover(uint16_t *buf, const be_game_t *g, int kind, uint32_t frame)
         fireworks(60, 8, 10, frame + 9, 3);
         return;
     }
+    if (kind == 3) {        // every rival conquered: the whole map in our colour, with fireworks
+        art_world(buf, g, -1, 1, frame);
+        B = buf;
+        fireworks(26, 12, 14, frame, 1);
+        fireworks(94, 14, 14, frame + 5, 2);
+        fireworks(60, 8, 12, frame + 9, 3);
+        return;
+    }
     title_scene(g, frame);
     if (kind == 2) fireworks(60, 14, 30, frame, 4);
 }

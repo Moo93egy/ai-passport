@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BE_SAVE_VERSION 5
+#define BE_SAVE_VERSION 6
 
 #define BE_NATIONS   4    // nation 0 is the player
 #define BE_CITIES    18   // Earth cities + Moon base + Mars base
@@ -69,6 +69,8 @@ typedef enum {
     BE_D_EPIDEMIC, BE_D_COMET, BE_D_SPY, BE_D_FESTIVAL, BE_D_COLLAPSE, BE_D_MARS_BABY,
     BE_D_ERA_RAID, BE_D_PLOT,
     BE_D_ECHO,                    // an old decision comes back (d_a = echo slot)
+    BE_D_EXPLORERS, BE_D_GOLD_RUSH, BE_D_ARTIST, BE_D_EXCHANGE, BE_D_TAX_REVOLT, BE_D_WORKS,
+    BE_D_TALE,                    // a chapter of one of the era's tales (d_a = chapter)
     BE_D_COUNT
 } be_decision_t;
 
@@ -180,6 +182,34 @@ typedef struct {
     uint8_t reserve[13];
 } be_ext_t;
 
+// Great works: each can stand only once in the world. Whoever holds the city holds its gift.
+typedef enum {
+    BE_W_LIBRARY = 0, BE_W_HARBOUR, BE_W_GARDENS, BE_W_FORTRESS, BE_W_CATHEDRAL, BE_W_SKYPORT, BE_W_ASSEMBLY, BE_W_ARK,
+    BE_W_COUNT
+} be_wonder_t;
+#define BE_WORK_MONTHS 30
+#define BE_TALES 3                // tales per era; a world tells two of them
+#define BE_TALES_PER_WORLD 2
+// added in save v6; a v4 or v5 save loads with this zeroed
+typedef struct {
+    uint8_t wonder_city[BE_W_COUNT];      // city index + 1 where it stands, or 0
+    uint16_t wonder_year[BE_W_COUNT];
+    uint8_t work[BE_NATIONS];             // great work under construction + 1, or 0
+    uint8_t work_city[BE_NATIONS];        // where
+    uint8_t work_done[BE_NATIONS];        // months of work finished, of BE_WORK_MONTHS
+    uint8_t research_goal;                // science the player aims for + 1, or 0 for the road to Mars
+    uint8_t won;                          // bit 0: colony goal, bit 1: every rival conquered
+    uint8_t ending;                       // ending shown while ext.ended == 1: 1 colony, 2 conquest
+    uint8_t tale_order;                   // the world's tales: two 2-bit tale numbers
+    uint8_t tale_n;                       // tales finished (0..2)
+    uint8_t tale_step;                    // chapters played of the current tale (0..3)
+    uint8_t tale_flags;                   // bit 0: first choice, bit 1: second choice (1 = first option)
+    uint8_t tale_city;                    // the city the tale happens in
+    uint16_t tale_due;                    // g->months when the next chapter may come
+    uint32_t run_score;                   // score saved in the best-runs list for this run, 0 = none
+    uint8_t reserve[12];
+} be_ext2_t;
+
 typedef struct {
     uint32_t magic;
     uint16_t version;
@@ -229,6 +259,7 @@ typedef struct {
     uint16_t log_total;
     be_log_t log[BE_LOG];
     be_ext_t ext;                 // added in save v5; a v4 save loads with this zeroed
+    be_ext2_t ext2;               // added in save v6
     uint32_t checksum;
 } be_game_t;
 
@@ -362,6 +393,32 @@ int be_settlers(const be_game_t *g, int ci, int *from_earth, int *born_here); //
 int be_attack_odds(const be_game_t *g, int ci);
 int32_t be_city_garrison(const be_game_t *g, int ci);
 int32_t be_attack_cost(const be_game_t *g);              // gold for supplies, paid per offensive
+int32_t be_recruit_gold(const be_game_t *g);
+
+// ---------- great works, science goal, buildings ----------
+const char *be_wonder_name(int era, int w);
+const char *be_wonder_desc(int w);
+int be_wonder_tech(int w);                                              // the science it needs
+void be_wonder_cost(const be_game_t *g, int w, int32_t *gold, int32_t *metal);   // the whole work
+bool be_has_wonder(const be_game_t *g, int nation, int w);
+int be_city_wonder(const be_game_t *g, int city);                       // what stands there, or -1
+int be_wonder_owner(const be_game_t *g, int w);                         // nation, or -1
+bool be_wonder_can(const be_game_t *g, int city, int w, const char **why);
+bool be_act_wonder(be_game_t *g, int city, int w, const char **msg);    // start it
+bool be_act_rush_wonder(be_game_t *g, const char **msg);                // gold for 5 months of work
+int32_t be_rush_cost(const be_game_t *g);
+bool be_act_goal(be_game_t *g, int tech, const char **msg);             // study the road to this science
+int be_goal_steps(const be_game_t *g, int tech);                        // sciences still to learn, itself included
+const char *be_building_desc(int b);
+int be_rivals_alive(const be_game_t *g);
+// tales: the current one, its title, and text of a chapter (city name filled in)
+typedef struct { int16_t gold, sci, food, metal; int8_t army, mood, prestige, rel; } be_fx_t;   // army in %, mood of the tale's city, rel with every rival
+typedef struct { const char *text; const char *opt[2]; be_fx_t fx[2]; } be_tale_ch_t;     // text has one %s: the city
+// chapter 2 depends on the first choice; chapter 3 on both: ch3[(first ? 0 : 2) + (second ? 0 : 1)]
+typedef struct { const char *title; be_tale_ch_t ch1, ch2[2], ch3[4]; } be_tale_t;
+const be_tale_t *be_tale(int era, int tale);
+const char *be_tale_title(int era, int tale);
+int be_tale_current(const be_game_t *g);                                // tale number, or -1 when all are told
 typedef enum { BE_P_RETRAIN = 0, BE_P_ACADEMY, BE_P_WEDDING, BE_P_EMIGRATE, BE_P_REWARD, BE_P_COUNT } be_person_act_t;
 int be_retrain_role(const be_game_t *g, int cit);                       // the job their city needs, or -1
 int be_person_colony(const be_game_t *g, int cit);                      // colony they could move to, or -1
@@ -369,7 +426,7 @@ bool be_person_can(const be_game_t *g, int cit, int what, const char **why);
 bool be_act_person(be_game_t *g, int cit, int what, const char **msg);
 
 // ---------- achievements ----------
-#define BE_ACH_COUNT 25
+#define BE_ACH_COUNT 30
 const char *be_ach_name(int i);
 const char *be_ach_desc(int i);
 static inline bool be_has_ach(const be_game_t *g, int i) { return (g->ach >> i) & 1u; }
