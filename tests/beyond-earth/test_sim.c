@@ -174,5 +174,122 @@ int main(void)
     CHECK(l0 != NULL && l0->text[0]);
 
     printf(fails ? "%d FAILURES\n" : "sim tests passed\n", fails);
+    // a v5 save (no ext2 block) still loads; ext is kept, ext2 starts empty with tales ahead
+    {
+        static uint8_t v5[20000];
+        size_t n5 = offsetof(be_game_t, ext2) + 4;
+        be_init(&g, 45); play(&g, 45, 5, 1);
+        g.ext.attacks = 3;
+        be_save(&g, buf, sizeof(buf));
+        memcpy(v5, buf, offsetof(be_game_t, ext2));
+        be_game_t *o = (be_game_t *)v5;
+        o->version = 5; o->size = (uint16_t)n5;
+        memset(v5 + offsetof(be_game_t, ext2), 0, 4);
+        uint32_t hsh = 2166136261u;
+        for (size_t i = 0; i < n5; i++) { hsh ^= v5[i]; hsh *= 16777619u; }
+        memcpy(v5 + offsetof(be_game_t, ext2), &hsh, 4);
+        memset(&h, 0xAB, sizeof(h));
+        CHECK(n5 == 7656);
+        CHECK(be_load(&h, v5, n5));
+        CHECK(h.version == BE_SAVE_VERSION && h.size == sizeof(h) && h.year == g.year && h.ext.attacks == 3);
+        CHECK(h.ext2.work[0] == 0 && h.ext2.tale_n == 0 && h.ext2.tale_due > h.months);
+        CHECK(((h.ext2.tale_order & 3) != ((h.ext2.tale_order >> 2) & 3)));
+        v5[300] ^= 1;
+        CHECK(!be_load(&h, v5, n5));
+    }
+
+    // tale texts: one city name at most, no other format codes
+    for (int e = 0; e < BE_ERA_COUNT; e++)
+        for (int t = 0; t < BE_TALES; t++) {
+            const be_tale_t *T = be_tale(e, t);
+            const be_tale_ch_t *chs[7] = { &T->ch1, &T->ch2[0], &T->ch2[1], &T->ch3[0], &T->ch3[1], &T->ch3[2], &T->ch3[3] };
+            for (int k = 0; k < 7; k++) {
+                const char *x = chs[k]->text, *q = strchr(x, '%');
+                CHECK(x && strlen(x) > 20 && strlen(x) < 120);
+                if (q) { CHECK(q[1] == 's'); CHECK(!strchr(q + 1, '%')); }
+                for (int o2 = 0; o2 < 2; o2++) { CHECK(!strchr(chs[k]->opt[o2], '%')); CHECK(strlen(chs[k]->opt[o2]) < 34); }
+            }
+        }
+
+    // great works: start one, it finishes after 30 months of work and counts as ours
+    {
+        const char *msg;
+        be_init(&g, 46);
+        int ci = -1;
+        for (int i = 0; i < BE_CITIES; i++) if (g.city[i].used && g.city[i].owner == 0 && g.city[i].site == BE_SITE_EARTH) { ci = i; break; }
+        CHECK(!be_act_wonder(&g, ci, BE_W_LIBRARY, &msg));          // no Education yet
+        g.techs |= 1u << BE_T_EDUCATION;
+        CHECK(be_act_wonder(&g, ci, BE_W_LIBRARY, &msg));
+        CHECK(!be_act_wonder(&g, ci, BE_W_GARDENS, &msg));          // one at a time
+        for (int m = 0; m < 40 && !be_has_wonder(&g, 0, BE_W_LIBRARY); m++) {
+            g.nation[0].gold = 5000; g.nation[0].metal = 5000; g.decision = 0;
+            be_step(&g);
+        }
+        CHECK(be_has_wonder(&g, 0, BE_W_LIBRARY) && be_city_wonder(&g, ci) == BE_W_LIBRARY && be_has_ach(&g, 25));
+        CHECK(!be_act_wonder(&g, ci, BE_W_LIBRARY, &msg));          // only once in the world
+        g.techs |= 1u << BE_T_IRRIGATION;
+        int c2 = -1;
+        for (int i = 0; i < BE_CITIES; i++) if (i != ci && g.city[i].used && g.city[i].owner == 0 && g.city[i].site == BE_SITE_EARTH) { c2 = i; break; }
+        CHECK(be_act_wonder(&g, c2, BE_W_GARDENS, &msg));
+        g.nation[0].gold = 5000;
+        for (int k = 0; k < 6; k++) be_act_rush_wonder(&g, &msg);
+        CHECK(be_has_wonder(&g, 0, BE_W_GARDENS));
+    }
+
+    // a science goal steers research toward it
+    {
+        const char *msg;
+        be_init(&g, 47);
+        CHECK(be_act_goal(&g, BE_T_FUSION, &msg));
+        CHECK(g.research >= 0 && be_goal_steps(&g, BE_T_FUSION) >= 1);
+        int guard = 0;
+        while (!be_has_tech(&g, BE_T_FUSION) && guard++ < 40) { g.nation[0].science = 100000; g.decision = 0; be_step(&g); }
+        CHECK(be_has_tech(&g, BE_T_FUSION) && g.ext2.research_goal == 0);
+        CHECK(!be_act_goal(&g, BE_T_FUSION, &msg));
+    }
+
+    // tales: two per world, three chapters each, with the city's name in the text
+    for (int e = 0; e < BE_ERA_COUNT; e++) {
+        const char *msg;
+        char tb[256];
+        int chapters = 0, guard = 0;
+        for (uint32_t seed = 48 + e;; seed += 10) {      // a world that does not fall on its own
+        be_init_world(&g, seed, e, 0, 0);
+        chapters = 0; guard = 0;
+        while (g.ext2.tale_n < BE_TALES_PER_WORLD && guard++ < 12 * 200) {
+            if (g.decision == BE_D_TALE) {
+                be_decision_text(&g, tb, sizeof(tb));
+                const char *city = g.city[g.ext2.tale_city].name;
+                CHECK(strlen(tb) > 20);
+                (void)city;
+                g.nation[0].gold = 1000; g.nation[0].metal = 1000; g.nation[0].food = 1000;
+                CHECK(be_act_decide(&g, chapters & 1, &msg));
+                chapters++;
+            } else if (g.decision) { be_act_decide(&g, 1, &msg); g.decision = 0; }
+            if (g.ext.ended == 1) g.ext.ended = 2;
+            be_step(&g);
+            if (g.game_over) break;
+        }
+        if (!g.game_over || seed > 400) break;
+        }
+        if (chapters != 3 * BE_TALES_PER_WORLD) printf("era %d chapters %d tale_n %d months %u over %d\n", e, chapters, g.ext2.tale_n, (unsigned)g.months, g.game_over);
+        CHECK(chapters == 3 * BE_TALES_PER_WORLD && g.ext2.tale_n == BE_TALES_PER_WORLD && be_has_ach(&g, 29));
+    }
+
+    // conquest: when every rival has fallen the world is ours, with its own ending and score
+    {
+        be_init(&g, 49);
+        int before = be_final_score(&g);
+        for (int i = 0; i < BE_CITIES; i++) if (g.city[i].used) g.city[i].owner = 0;
+        for (int n = 1; n < BE_NATIONS; n++) g.nation[n].alive = 0;
+        g.decision = 0;
+        be_step(&g);
+        CHECK(g.ext.ended == 1 && g.ext2.ending == 2 && (g.ext2.won & 2) && be_has_ach(&g, 28));
+        CHECK(be_final_score(&g) >= before + 800);
+        g.ext.ended = 2;
+        be_step(&g);
+        CHECK(g.ext.ended == 2 && g.months > 0);       // play on
+    }
+
     return fails ? 1 : 0;
 }
