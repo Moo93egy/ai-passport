@@ -121,6 +121,10 @@ int main(void)
     int sc = (int)nav.runs[0].score;
     bev_build(&nav, &g, &v); seen[v.screen]++; CHECK(v.screen == BEV_ENDING && v.art_kind == 2 && strstr(v.body, "best run #1"));
     { be_game_t g2 = g; be_step(&g2); CHECK(g2.months == g.months); }        // the world waits on the ending
+    CHECK(nav.help_open && strlen(v.help) > 40);                              // the ending's story pops up once
+    bev_key(&nav, &g, 2, 0); bev_build(&nav, &g, &v); CHECK(!nav.help_open && !v.help[0]);
+    bev_key(&nav, &g, 1, 0); bev_key(&nav, &g, 2, 0); bev_build(&nav, &g, &v); CHECK(nav.help_open && v.help[0]);   // How it ended
+    bev_key(&nav, &g, 2, 0);
     bev_key(&nav, &g, 1, 0); bev_key(&nav, &g, 2, 0); bev_build(&nav, &g, &v); seen[v.screen]++; CHECK(v.screen == BEV_RUNS && v.rows[0].kind == BEV_ROW_ACTION);
     bev_key(&nav, &g, 2, 1); bev_build(&nav, &g, &v); CHECK(v.screen == BEV_ENDING);
     bev_key(&nav, &g, 2, 0); bev_build(&nav, &g, &v); CHECK(v.screen == BEV_WORLD && g.ext.ended == 2);

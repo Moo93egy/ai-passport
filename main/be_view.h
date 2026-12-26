@@ -11,7 +11,7 @@ typedef enum {
     BEV_WORLD = 0, BEV_TOWN, BEV_CITY_MENU, BEV_PERSON_MENU, BEV_REALM, BEV_RIVAL, BEV_CHRONICLE,
     BEV_SETTINGS, BEV_HELP, BEV_CONFIRM_NEW, BEV_DECISION, BEV_GAMEOVER, BEV_ACHIEVEMENTS, BEV_PERSON_DECIDE,
     BEV_COLONY, BEV_SETTLERS, BEV_HEROES, BEV_TITLE, BEV_ENDING, BEV_RUNS,
-    BEV_LAWS, BEV_BUILD, BEV_WORKS, BEV_GOALS,
+    BEV_LAWS, BEV_BUILD, BEV_WORKS, BEV_GOALS, BEV_DEAL, BEV_WAYS,
     BEV_SCREEN_COUNT
 } bev_screen_t;
 
@@ -83,6 +83,8 @@ typedef struct {
     char toast[48];
     bool settings_changed;
     bool help_open;      // help popup is showing (the clock waits)
+    bool end_story;      // the popup tells how the world's ending came about
+    uint8_t end_shown;   // ending whose story popped up already
     uint8_t new_opt[3];  // New world setup: era, map, rivals
     int16_t armed;       // colony+1 whose evacuation waits for a second OK
     uint32_t help_seen;  // screens whose help was shown once (saved with the settings)
